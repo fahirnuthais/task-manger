@@ -1,0 +1,958 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Task Manager — Real-Time</title>
+    <!-- Tailwind CDN (for quick demo) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom styles */
+        .line-through { text-decoration: line-through; }
+        .priority-high { background-color: #fee2e2; color: #ef4444; border-color: #fca5a5; } /* Red-100 */
+        .priority-medium { background-color: #fffbeb; color: #f59e0b; border-color: #fcd34d; } /* Amber-100 */
+        .priority-low { background-color: #eff6ff; color: #3b82f6; border-color: #93c5fd; } /* Blue-100 */
+        .filter-active {
+            background-color: #dbeafe; /* blue-100 */
+            border-color: #3b82f6; /* blue-500 */
+            color: #1e40af; /* blue-800 */
+            font-weight: 600;
+        }
+        .priority-tag {
+            font-size: 0.75rem;
+            padding: 0.1rem 0.5rem;
+            border-radius: 9999px;
+        }
+        .modal { transition: opacity 0.3s ease-out; }
+        .chat-scroll {
+            /* Ensures scroll area starts below header */
+            height: calc(100% - 78px); 
+        }
+    </style>
+</head>
+<body class="bg-slate-50 min-h-screen">
+    <div class="max-w-4xl mx-auto p-6">
+        <header class="flex items-center justify-between mb-6 border-b pb-4">
+            <h1 class="text-2xl font-bold text-gray-800">TaskFlow Manager</h1>
+            <div id="auth-area" class="text-sm text-gray-600">
+                <span id="auth-status" class="text-xs text-red-500">Authenticating...</span>
+                <p class="truncate">User ID: <span id="user-id" class="font-mono text-xs bg-gray-100 p-1 rounded">Loading...</span></p>
+            </div>
+        </header>
+
+        <main class="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <!-- Left: Add / Filters -->
+            <section class="md:col-span-1 bg-white p-4 rounded-xl shadow-lg h-fit sticky top-6">
+                <h2 class="font-medium mb-3 text-lg text-gray-700">Add/Edit Task</h2>
+                <form id="task-form" class="space-y-3">
+                    <input id="title" class="w-full border p-3 rounded-lg focus:ring-blue-500 focus:border-blue-500" placeholder="Task title (e.g., Plan my vacation)" required />
+                    <textarea id="description" class="w-full border p-3 rounded-lg focus:ring-blue-500 focus:border-blue-500" placeholder="Description (optional)"></textarea>
+                    <div class="flex gap-3">
+                        <input id="due" type="date" class="border p-3 rounded-lg flex-1 focus:ring-blue-500 focus:border-blue-500" />
+                        <select id="priority" class="border p-3 rounded-lg w-36 focus:ring-blue-500 focus:border-blue-500">
+                            <option value="low">Low</option>
+                            <option value="medium" selected>Medium</option>
+                            <option value="high">High</option>
+                        </select>
+                    </div>
+                    <div class="flex gap-2">
+                        <button id="save-btn" class="bg-blue-600 text-white px-4 py-2 rounded-lg shadow hover:bg-blue-700 transition" type="submit" disabled>Save</button>
+                        <button id="reset-btn" type="button" class="px-4 py-2 rounded-lg border hover:bg-gray-50 transition">Reset</button>
+                        <button id="decompose-btn" type="button" class="bg-purple-600 text-white px-4 py-2 rounded-lg shadow hover:bg-purple-700 transition disabled:opacity-50" disabled>
+                            ✨ Decompose Task
+                        </button>
+                    </div>
+                    <input type="hidden" id="task-id-to-edit" value="" />
+                </form>
+
+                <hr class="my-6" />
+
+                <div>
+                    <h3 class="font-medium mb-3 text-gray-700">Filter & Sort</h3>
+                    <div class="space-y-3">
+                        <!-- Filters -->
+                        <div class="flex gap-2">
+                            <button data-filter="all" class="filter-btn px-4 py-2 rounded-lg bg-gray-100 border transition hover:bg-gray-200 filter-active">All</button>
+                            <button data-filter="pending" class="filter-btn px-4 py-2 rounded-lg bg-gray-100 border transition hover:bg-gray-200">Pending</button>
+                            <button data-filter="completed" class="filter-btn px-4 py-2 rounded-lg bg-gray-100 border transition hover:bg-gray-200">Completed</button>
+                        </div>
+                        <!-- Sort -->
+                        <select id="sort" class="border p-3 rounded-lg w-full focus:ring-blue-500 focus:border-blue-500">
+                            <option value="created_desc">Newest First</option>
+                            <option value="created_asc">Oldest First</option>
+                            <option value="due_asc">Due Soon</option>
+                            <option value="priority_desc">Priority (High to Low)</option>
+                        </select>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Right: Tasks List -->
+            <section class="md:col-span-2">
+                <div class="bg-white p-4 rounded-xl shadow-lg">
+                    <div class="flex items-center justify-between mb-4">
+                        <h2 class="text-xl font-semibold text-gray-800">Your Tasks</h2>
+                        <div class="text-sm text-slate-500">Showing <span id="task-count" class="font-semibold">0</span> tasks</div>
+                    </div>
+
+                    <div id="tasks" class="space-y-3">
+                        <p id="initial-loading" class="text-center text-gray-500 py-4">Loading tasks...</p>
+                    </div>
+
+                    <div id="empty" class="text-center text-slate-500 py-10 hidden bg-gray-50 rounded-lg border border-dashed mt-4">No tasks yet — use the form on the left to add one!</div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- --- Custom Modal for Confirmation/Editing/Decomposition --- -->
+    <div id="modal-backdrop" class="modal fixed inset-0 bg-gray-900 bg-opacity-75 flex items-center justify-center opacity-0 pointer-events-none z-50">
+        <div id="modal-content" class="bg-white p-6 rounded-lg shadow-2xl w-full max-w-sm transform scale-95 transition-all duration-300">
+            <h3 id="modal-title" class="text-lg font-semibold mb-4 text-gray-800"></h3>
+            <div id="modal-message" class="text-gray-600 mb-6"></div>
+            <div id="modal-actions" class="flex justify-end space-x-3">
+                <button id="modal-cancel-btn" class="px-4 py-2 rounded-lg border bg-gray-100 hover:bg-gray-200 transition">Cancel</button>
+                <button id="modal-confirm-btn" class="px-4 py-2 rounded-lg bg-red-600 text-white hover:bg-red-700 transition">Confirm</button>
+            </div>
+        </div>
+    </div>
+    <!-- --- End Modal --- -->
+    
+    <!-- --- Gemini Chat Panel --- -->
+    <div id="gemini-chat-container" class="fixed bottom-4 right-4 z-40">
+        <!-- Chat Toggle Button -->
+        <button id="chat-toggle-btn" class="bg-blue-600 hover:bg-blue-700 text-white p-4 rounded-full shadow-lg transition-all duration-300 transform hover:scale-105" aria-label="Toggle AI Chat">
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-bot">
+                <path d="M12 8V4H8"/><rect width="12" height="12" x="6" y="8" rx="2"/><path d="M2 14v1a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-1"/><path d="M12 16v-4"/>
+            </svg>
+        </button>
+
+        <!-- Chat Window -->
+        <div id="chat-window" class="hidden absolute bottom-20 right-0 w-80 h-96 bg-white rounded-xl shadow-2xl flex flex-col overflow-hidden border border-gray-200">
+            <div class="p-3 bg-blue-600 text-white font-semibold flex justify-between items-center text-sm">
+                Gemini Assistant
+                <button id="close-chat-btn" class="text-white hover:text-gray-200 p-1 rounded-full">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-x"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
+            </div>
+            
+            <!-- Messages Display -->
+            <div id="chat-messages" class="flex-1 overflow-y-auto p-3 space-y-3 bg-gray-50 chat-scroll">
+                <div class="flex justify-start">
+                    <div class="bg-blue-100 text-blue-800 p-2 rounded-xl max-w-[85%] text-sm rounded-tl-none">
+                        Hello! I'm your AI task assistant. Ask me anything about productivity, task management, or your current tasks (e.g., "Summarize my priorities").
+                    </div>
+                </div>
+            </div>
+
+            <!-- Input Form -->
+            <form id="chat-form" class="flex p-3 border-t border-gray-200 bg-white">
+                <input id="chat-input" type="text" placeholder="Ask me anything..." class="flex-1 p-2 border border-gray-300 rounded-l-lg focus:outline-none text-sm" required>
+                <button id="chat-send-btn" type="submit" class="bg-blue-600 text-white p-2 rounded-r-lg hover:bg-blue-700 disabled:opacity-50 transition" disabled>
+                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-send"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+                </button>
+            </form>
+        </div>
+    </div>
+    <!-- --- End Gemini Chat Panel --- -->
+
+    <!-- App Script: Firebase + App logic -->
+    <script type="module">
+        // Import Firebase libs from CDN
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, doc, query, where, orderBy, onSnapshot, updateDoc, deleteDoc, serverTimestamp, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Global environment variables
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        // Initialize Firebase
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        // setLogLevel('debug'); // Uncomment to see Firebase logs
+
+        // UI refs
+        const authStatus = document.getElementById('auth-status');
+        const userIdSpan = document.getElementById('user-id');
+        const saveBtn = document.getElementById('save-btn');
+        const decomposeBtn = document.getElementById('decompose-btn');
+
+        const taskForm = document.getElementById('task-form');
+        const taskIdToEditInput = document.getElementById('task-id-to-edit');
+        const titleInput = document.getElementById('title');
+        const descInput = document.getElementById('description');
+        const dueInput = document.getElementById('due');
+        const priorityInput = document.getElementById('priority');
+        const tasksDiv = document.getElementById('tasks');
+        const emptyDiv = document.getElementById('empty');
+        const taskCount = document.getElementById('task-count');
+        const resetBtn = document.getElementById('reset-btn');
+        const filterBtns = document.querySelectorAll('.filter-btn');
+        const sortSelect = document.getElementById('sort');
+        const initialLoading = document.getElementById('initial-loading');
+
+        // Modal refs
+        const modalBackdrop = document.getElementById('modal-backdrop');
+        const modalTitle = document.getElementById('modal-title');
+        const modalMessage = document.getElementById('modal-message');
+        const modalConfirmBtn = document.getElementById('modal-confirm-btn');
+        const modalCancelBtn = document.getElementById('modal-cancel-btn');
+        
+        // Chat Refs
+        const chatToggleBtn = document.getElementById('chat-toggle-btn');
+        const chatWindow = document.getElementById('chat-window');
+        const closeChatBtn = document.getElementById('close-chat-btn');
+        const chatForm = document.getElementById('chat-form');
+        const chatInput = document.getElementById('chat-input');
+        const chatMessages = document.getElementById('chat-messages');
+        const chatSendBtn = document.getElementById('chat-send-btn');
+
+
+        let currentUser = null;
+        let unsubscribeTasks = null;
+        let currentFilter = 'all';
+        let currentSort = 'created_desc';
+        let chatHistory = [{ role: "model", parts: [{ text: "Hello! I'm your AI task assistant. Ask me anything about productivity, task management, or your current tasks." }] }];
+
+
+        // --- Core Functions ---
+
+        /** Constructs the Firestore Collection reference path for the current user's tasks. */
+        const getTaskCollectionRef = (uid) => {
+            return collection(db, 'artifacts', appId, 'users', uid, 'tasks');
+        };
+
+        /** Shows the custom modal for confirmation or error. */
+        function showModal(title, message, confirmAction = null) {
+            // Reset modal styles to default for confirmation/error mode
+            resetModalToDefault();
+            
+            modalTitle.textContent = title;
+            // Handle both plain text (from errors) and HTML (from decomposition)
+            if (typeof message === 'string') {
+                modalMessage.textContent = message;
+            } else {
+                modalMessage.innerHTML = message;
+            }
+
+
+            if (confirmAction) {
+                // Confirmation/Action Mode
+                modalConfirmBtn.classList.remove('hidden');
+                modalConfirmBtn.onclick = () => {
+                    hideModal();
+                    confirmAction();
+                };
+                modalCancelBtn.onclick = hideModal;
+            } else {
+                // Alert/Error Mode
+                modalConfirmBtn.classList.add('hidden');
+                modalCancelBtn.textContent = 'Close';
+                modalCancelBtn.onclick = hideModal;
+            }
+
+            modalBackdrop.classList.remove('pointer-events-none', 'opacity-0');
+            modalBackdrop.classList.add('opacity-100');
+        }
+        
+        function resetModalToDefault() {
+            modalConfirmBtn.textContent = 'Confirm';
+            modalConfirmBtn.classList.remove('bg-green-600');
+            modalConfirmBtn.classList.add('bg-red-600');
+            modalCancelBtn.textContent = 'Cancel';
+            // Clear message content to prevent HTML leaking between calls
+            modalMessage.innerHTML = ''; 
+            // Re-add default action buttons if they were replaced by a custom action button setup
+            const modalActionsDiv = document.getElementById('modal-actions');
+            if (modalActionsDiv.childElementCount !== 2 || modalActionsDiv.children[0].id !== 'modal-cancel-btn') {
+                modalActionsDiv.innerHTML = `
+                    <button id="modal-cancel-btn" class="px-4 py-2 rounded-lg border bg-gray-100 hover:bg-gray-200 transition">Cancel</button>
+                    <button id="modal-confirm-btn" class="px-4 py-2 rounded-lg bg-red-600 text-white hover:bg-red-700 transition">Confirm</button>
+                `;
+                document.getElementById('modal-cancel-btn').onclick = hideModal;
+            }
+        }
+
+        /** Hides the custom modal. */
+        function hideModal() {
+            modalBackdrop.classList.add('pointer-events-none', 'opacity-0');
+            modalBackdrop.classList.remove('opacity-100');
+            // Ensure action buttons are reset for next use
+            resetModalToDefault();
+        }
+
+        // --- Auth & Setup ---
+        function setupAuth() {
+            onAuthStateChanged(auth, async (user) => {
+                if (user) {
+                    currentUser = user;
+                    userIdSpan.textContent = user.uid;
+                    authStatus.textContent = 'Authenticated successfully.';
+                    authStatus.classList.remove('text-red-500');
+                    authStatus.classList.add('text-green-600');
+                    saveBtn.disabled = false; // Enable Save button
+                    chatSendBtn.disabled = false; // Enable Chat button
+                    // Set initial state for decompose button
+                    decomposeBtn.disabled = titleInput.value.trim() === ''; 
+                    
+                    if (unsubscribeTasks) unsubscribeTasks();
+                    subscribeTasks();
+                } else {
+                    // Attempt automatic sign-in
+                    authStatus.textContent = 'Signing in...';
+                    try {
+                        if (initialAuthToken) {
+                            await signInWithCustomToken(auth, initialAuthToken);
+                        } else {
+                            // Fallback to anonymous sign-in
+                            await signInAnonymously(auth);
+                        }
+                    } catch (error) {
+                        console.error("Authentication failed:", error);
+                        authStatus.textContent = 'Authentication Failed!';
+                        showModal('Authentication Error', 'Failed to authenticate with Firebase. Check console for details.', null);
+                    }
+                }
+            });
+        }
+
+        // --- Task CRUD ---
+        taskForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if(!currentUser){ showModal('Error', 'Authentication not ready. Please wait.', null); return; }
+
+            const title = titleInput.value.trim();
+            if(!title) return showModal('Input Error', 'Task title is required.', null);
+
+            const description = descInput.value.trim();
+            const due = dueInput.value || null;
+            const priority = priorityInput.value;
+            const taskId = taskIdToEditInput.value;
+
+            try{
+                const taskData = {
+                    title,
+                    description,
+                    due: due ? new Date(due) : null,
+                    priority,
+                    updatedAt: serverTimestamp()
+                };
+
+                if (taskId) {
+                    // EDIT existing task
+                    const ref = doc(getTaskCollectionRef(currentUser.uid), taskId);
+                    await updateDoc(ref, taskData);
+                } else {
+                    // ADD new task
+                    await addDoc(getTaskCollectionRef(currentUser.uid), {
+                        ...taskData,
+                        uid: currentUser.uid,
+                        completed: false,
+                        createdAt: serverTimestamp(),
+                    });
+                }
+                
+                // Reset form state after save
+                resetForm();
+            } catch(err){
+                console.error(err);
+                showModal('Error Saving Task', 'An error occurred while saving the task: ' + err.message, null);
+            }
+        });
+
+        resetBtn.addEventListener('click', () => resetForm());
+        // Listener for decomposition button
+        decomposeBtn.addEventListener('click', decomposeTask);
+        
+        // Listener to enable/disable decompose button
+        titleInput.addEventListener('input', () => {
+            decomposeBtn.disabled = !currentUser || titleInput.value.trim() === '';
+        });
+
+        function resetForm(keepInput=false) {
+            taskForm.reset();
+            taskIdToEditInput.value = '';
+            saveBtn.textContent = 'Save';
+            // Clear due date input correctly
+            if (!keepInput) {
+                dueInput.value = '';
+            }
+            titleInput.focus();
+            // Also reset decompose button state
+            decomposeBtn.disabled = true;
+        }
+
+        // Listen auth (moved to setupAuth, but keeping the cleanup logic)
+        window.onload = setupAuth;
+
+        function buildQuery(){
+            if (!currentUser) return null;
+            
+            let q = query(getTaskCollectionRef(currentUser.uid));
+
+            // Apply ordering based on currentSort value
+            if(currentSort === 'created_desc' || currentSort === 'priority_desc') {
+                // Use creation date descending as the query base for 'newest first' and 'priority_desc' (which sorts client-side)
+                q = query(q, orderBy('createdAt', 'desc'));
+            } else if(currentSort === 'created_asc') {
+                q = query(q, orderBy('createdAt', 'asc'));
+            } else if(currentSort === 'due_asc') {
+                 // Sort primarily by due date, secondarily by creation time for stability/tie-breaking
+                 q = query(q, orderBy('due', 'asc'), orderBy('createdAt', 'desc')); 
+            }
+
+            return q;
+        }
+
+        function subscribeTasks(){
+            if(!currentUser) return;
+            initialLoading.classList.remove('hidden');
+
+            const q = buildQuery();
+            unsubscribeTasks = onSnapshot(q, (snapshot) => {
+                const items = [];
+                snapshot.forEach(docSnap => {
+                    const data = docSnap.data();
+                    // Convert Firestore Timestamp objects to JS Date objects where necessary for client-side sorting/display
+                    const dueTimestamp = data.due && data.due.seconds ? new Date(data.due.seconds * 1000) : null;
+                    const createdTimestamp = data.createdAt && data.createdAt.seconds ? new Date(data.createdAt.seconds * 1000) : null;
+                    items.push({ 
+                        id: docSnap.id, 
+                        ...data,
+                        due: dueTimestamp,
+                        createdAt: createdTimestamp
+                    });
+                });
+                renderTasks(items);
+            }, (err) => {
+                console.error('Tasks snapshot error', err);
+                showModal('Data Error', 'Failed to load tasks in real-time. Check console.', null);
+            });
+        }
+
+        function renderTasks(items){
+            initialLoading.classList.add('hidden');
+
+            // Store the full, unfiltered task list on the element for the Gemini context
+            // Stringify dates to keep them simple objects/strings for cross-function use
+            tasksDiv.dataset.tasks = JSON.stringify(items.map(t => ({
+                ...t,
+                due: t.due ? t.due.toISOString() : null,
+                createdAt: t.createdAt ? t.createdAt.toISOString() : null
+            })));
+
+
+            // 1. Client-side Filter
+            let filtered = items.filter(i => {
+                if(currentFilter === 'all') return true;
+                if(currentFilter === 'pending') return !i.completed;
+                if(currentFilter === 'completed') return !!i.completed;
+            });
+
+            // 2. Client-side Sort (to handle multiple criteria and complex sorting not easily done by Firestore query)
+            filtered.sort((a, b) => {
+                const priorityValue = { high: 3, medium: 2, low: 1 };
+
+                if (a.completed !== b.completed) {
+                    return a.completed ? 1 : -1; // Incomplete first
+                }
+
+                if (currentSort === 'priority_desc') {
+                    return priorityValue[b.priority] - priorityValue[a.priority];
+                } 
+                
+                if (currentSort === 'due_asc') {
+                    // Null dates (No Due) should come last
+                    if (!a.due && !b.due) return 0;
+                    if (!a.due) return 1; 
+                    if (!b.due) return -1;
+                    return a.due.getTime() - b.due.getTime();
+                }
+
+                // If created_asc/desc:
+                const dateA = a.createdAt ? a.createdAt.getTime() : 0;
+                const dateB = b.createdAt ? b.createdAt.getTime() : 0;
+
+                if (currentSort === 'created_asc') return dateA - dateB;
+                if (currentSort === 'created_desc') return dateB - dateA;
+
+                return 0; // Default: keep existing order
+            });
+
+
+            tasksDiv.innerHTML = '';
+            if(filtered.length === 0){
+                emptyDiv.classList.remove('hidden');
+                taskCount.textContent = '0';
+                return;
+            }
+            emptyDiv.classList.add('hidden');
+            taskCount.textContent = String(filtered.length);
+
+            // Render each task
+            filtered.forEach(task => {
+                const card = document.createElement('div');
+                const priorityClass = `priority-${task.priority || 'medium'}`;
+                
+                card.className = `p-4 rounded-lg border flex items-start justify-between gap-4 transition duration-200 ${task.completed ? 'opacity-60 bg-green-50' : 'hover:shadow-md bg-white'}`;
+                
+                const left = document.createElement('div');
+                left.className = 'flex-1 min-w-0';
+
+                const top = document.createElement('div');
+                top.className = 'flex items-center gap-2';
+
+                const checkbox = document.createElement('input');
+                checkbox.type = 'checkbox';
+                checkbox.className = 'w-5 h-5 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500';
+                checkbox.checked = !!task.completed;
+                checkbox.onchange = () => toggleComplete(task.id, checkbox.checked);
+
+                const title = document.createElement('div');
+                title.className = 'font-semibold text-gray-800 truncate';
+                title.textContent = task.title || '(no title)';
+                if(task.completed) title.classList.add('line-through', 'text-gray-500');
+
+                top.appendChild(checkbox);
+                top.appendChild(title);
+
+                const meta = document.createElement('div');
+                meta.className = 'text-xs text-slate-500 mt-2 flex items-center space-x-3';
+                const dueText = task.due ? task.due.toLocaleDateString() : 'No Due Date';
+                
+                meta.innerHTML = `
+                    <span class="priority-tag ${priorityClass}">${task.priority.toUpperCase()}</span>
+                    <span>•</span>
+                    <span>Due: ${dueText}</span>
+                `;
+
+                const desc = document.createElement('div');
+                desc.className = 'text-sm text-slate-700 mt-2';
+                desc.textContent = task.description || '';
+                if(task.completed) desc.classList.add('line-through', 'text-gray-500');
+
+                left.appendChild(top);
+                left.appendChild(meta);
+                if (task.description) {
+                    left.appendChild(desc);
+                }
+
+                const actions = document.createElement('div');
+                actions.className = 'flex flex-col gap-2 items-end';
+
+                const editBtn = document.createElement('button');
+                editBtn.className = 'px-3 py-1 rounded-lg text-sm border hover:bg-yellow-50 text-yellow-700 transition';
+                editBtn.textContent = 'Edit';
+                editBtn.onclick = () => loadTaskForEdit(task);
+
+                const delBtn = document.createElement('button');
+                delBtn.className = 'px-3 py-1 rounded-lg text-sm border hover:bg-red-50 text-red-700 transition';
+                delBtn.textContent = 'Delete';
+                delBtn.onclick = () => confirmDelete(task.id, task.title);
+
+                actions.appendChild(editBtn);
+                actions.appendChild(delBtn);
+
+                card.appendChild(left);
+                card.appendChild(actions);
+
+                tasksDiv.appendChild(card);
+            });
+        }
+
+        function loadTaskForEdit(task) {
+            titleInput.value = task.title;
+            descInput.value = task.description || '';
+            priorityInput.value = task.priority || 'medium';
+            taskIdToEditInput.value = task.id;
+            
+            // Format date for HTML input
+            if (task.due) {
+                const dateISO = task.due.toISOString().slice(0, 10);
+                dueInput.value = dateISO;
+            } else {
+                dueInput.value = '';
+            }
+
+            saveBtn.textContent = 'Update Task';
+            titleInput.focus();
+        }
+
+        async function toggleComplete(taskId, completed){
+            if (!currentUser) return;
+            try{
+                const ref = doc(getTaskCollectionRef(currentUser.uid), taskId);
+                await updateDoc(ref, { completed, updatedAt: serverTimestamp() });
+            } catch(e){ console.error(e); showModal('Update Failed', 'Could not update task status.', null); }
+        }
+
+        function confirmDelete(taskId, taskTitle) {
+            const confirmAction = async () => {
+                try {
+                    await deleteDoc(doc(getTaskCollectionRef(currentUser.uid), taskId));
+                    // Success is handled by onSnapshot
+                } catch(e) { 
+                    console.error(e); 
+                    showModal('Delete Failed', 'Could not delete task.', null); 
+                }
+            };
+            showModal('Confirm Deletion', `Are you sure you want to delete the task: "${taskTitle}"?`, confirmAction);
+        }
+
+        // --- Gemini Task Decomposition Logic (REMAINS) ---
+        
+        async function decomposeTask() {
+            if (!currentUser) { showModal('Error', 'Please log in to use AI features.', null); return; }
+
+            const taskTitle = titleInput.value.trim();
+            const taskDesc = descInput.value.trim();
+            if (!taskTitle) { showModal('Error', 'Please enter a task title to decompose.', null); return; }
+            
+            // UI feedback (loading state)
+            decomposeBtn.disabled = true;
+            const originalText = decomposeBtn.innerHTML;
+            decomposeBtn.innerHTML = 'Thinking... <span class="animate-spin ml-2 inline-block w-4 h-4 border-2 border-t-2 border-white rounded-full"></span>';
+            
+            try {
+                const decomposition = await callGeminiDecompose(taskTitle, taskDesc);
+                showDecompositionModal(taskTitle, decomposition);
+            } catch (error) {
+                console.error("Decomposition API error:", error);
+                showModal('AI Error', 'Failed to decompose task. Check console for details.', null);
+            } finally {
+                decomposeBtn.innerHTML = originalText;
+                // Re-enable if title is still present
+                decomposeBtn.disabled = titleInput.value.trim() === '';
+            }
+        }
+
+        async function callGeminiDecompose(title, description) {
+            const systemPrompt = "You are an expert project manager. Your task is to break down a high-level task into 3-5 distinct, small, and actionable sub-tasks. Return the result strictly as a JSON array of objects, following the provided schema. Do not add any introductory or conversational text, only the raw JSON array.";
+            const userQuery = `High-level task: "${title}". Description: "${description || 'None provided.'}". Decompose this into 3 to 5 sub-tasks.`;
+            const apiKey = ""; 
+            const apiUrl = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=' + apiKey;
+
+            const decompositionSchema = {
+                type: "ARRAY",
+                items: {
+                    type: "OBJECT",
+                    properties: {
+                        "title": { "type": "STRING", "description": "Short title for the sub-task." },
+                        "priority": { "type": "STRING", "description": "Priority level: high, medium, or low." }
+                    },
+                    required: ["title", "priority"]
+                }
+            };
+
+            const payload = {
+                contents: [{ parts: [{ text: userQuery }] }],
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                generationConfig: {
+                    responseMimeType: "application/json",
+                    responseSchema: decompositionSchema
+                }
+            };
+
+            // Retry logic
+            const maxRetries = 3;
+            for (let i = 0; i < maxRetries; i++) {
+                try {
+                    const response = await fetch(apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (!response.ok) {
+                         const errorBody = await response.json();
+                         throw new Error(`HTTP error! status: ${response.status}, message: ${errorBody.error?.message || 'Unknown error'}`);
+                    }
+
+                    const result = await response.json();
+                    const jsonText = result.candidates?.[0]?.content?.parts?.[0]?.text;
+                    if (!jsonText) throw new Error("API response was empty or malformed.");
+                    
+                    // Clean up the JSON string (sometimes LLMs wrap JSON in markdown)
+                    const cleanJson = jsonText.replace(/^```json\s*|^\s*```|\s*```$/g, '').trim();
+                    return JSON.parse(cleanJson);
+
+                } catch (error) {
+                    if (i < maxRetries - 1) {
+                        const delay = Math.pow(2, i) * 1000;
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                    } else {
+                        throw error;
+                    }
+                }
+            }
+        }
+
+        function showDecompositionModal(parentTitle, tasks) {
+            if (!tasks || tasks.length === 0) {
+                showModal('Decomposition Result', 'The AI did not generate any sub-tasks.', null);
+                return;
+            }
+
+            const taskListHtml = tasks.map(t => {
+                const priorityClass = t.priority === 'high' ? 'text-red-600' : t.priority === 'medium' ? 'text-yellow-600' : 'text-blue-600';
+                return `
+                    <li class="p-2 border-b last:border-b-0 flex justify-between items-center">
+                        <span class="font-semibold">${t.title}</span> 
+                        <span class="text-xs ${priorityClass}">(${t.priority.toUpperCase()})</span>
+                    </li>
+                `;
+            }).join('');
+
+            const modalBody = `
+                <p class="text-gray-700 mb-4">The AI suggests the following sub-tasks for **"${parentTitle}"**. Do you want to add them to your list?</p>
+                <ul class="bg-gray-50 border rounded-lg max-h-40 overflow-y-auto mb-6 p-2 divide-y divide-gray-200">${taskListHtml}</ul>
+            `;
+            
+            // Reconfigure the modal for the ADD action
+            resetModalToDefault();
+            modalTitle.textContent = 'AI Task Decomposition';
+            modalMessage.innerHTML = modalBody;
+
+            modalConfirmBtn.textContent = `Add ${tasks.length} Sub-Tasks`;
+            modalConfirmBtn.classList.remove('bg-red-600');
+            modalConfirmBtn.classList.add('bg-green-600');
+            modalConfirmBtn.classList.remove('hidden');
+
+            const confirmAction = async () => {
+                const uid = currentUser.uid;
+                const taskPromises = tasks.map(task => {
+                    // Ensure priority is valid or default to 'medium'
+                    const finalPriority = ['high', 'medium', 'low'].includes(task.priority) ? task.priority : 'medium';
+                    return addDoc(getTaskCollectionRef(uid), {
+                        uid: uid,
+                        title: task.title,
+                        description: `Sub-task generated for: ${parentTitle}`,
+                        due: null,
+                        priority: finalPriority,
+                        completed: false,
+                        createdAt: serverTimestamp(),
+                        updatedAt: serverTimestamp()
+                    });
+                });
+                
+                try {
+                    await Promise.all(taskPromises);
+                    showModal('Success', `${tasks.length} sub-tasks added successfully!`, null);
+                } catch (e) {
+                    console.error("Failed to add decomposed tasks:", e);
+                    showModal('Save Error', 'Failed to add one or more sub-tasks.', null);
+                }
+                
+                resetForm();
+            };
+            
+            modalConfirmBtn.onclick = () => {
+                hideModal();
+                confirmAction();
+            };
+            modalCancelBtn.onclick = hideModal;
+            
+            modalBackdrop.classList.remove('pointer-events-none', 'opacity-0');
+            modalBackdrop.classList.add('opacity-100');
+        }
+
+
+        // --- Filter/Sort Handlers ---
+        filterBtns.forEach(b => b.addEventListener('click', () => {
+            currentFilter = b.dataset.filter;
+            filterBtns.forEach(x => x.classList.remove('filter-active'));
+            b.classList.add('filter-active');
+            // Simply call subscribeTasks which will trigger a snapshot and subsequent renderTasks with the client-side filter
+            if(unsubscribeTasks) unsubscribeTasks(); 
+            subscribeTasks(); 
+        }));
+
+        sortSelect.addEventListener('change', () => {
+            currentSort = sortSelect.value;
+            // Unsubscribe and resubscribe to trigger a new query/sort logic
+            if(unsubscribeTasks) unsubscribeTasks(); 
+            subscribeTasks();
+        });
+        
+        // --- Gemini Chat Logic --- (REMAINS)
+
+        chatToggleBtn.onclick = () => {
+            chatWindow.classList.toggle('hidden');
+            if (!chatWindow.classList.contains('hidden')) {
+                chatInput.focus();
+                chatMessages.scrollTop = chatMessages.scrollHeight;
+            }
+        };
+
+        closeChatBtn.onclick = () => {
+            chatWindow.classList.add('hidden');
+        };
+
+        chatForm.onsubmit = async (e) => {
+            e.preventDefault();
+            const userQuery = chatInput.value.trim();
+            if (!userQuery) return;
+
+            // 1. Display User Message
+            appendMessage('user', userQuery);
+            chatHistory.push({ role: "user", parts: [{ text: userQuery }] });
+            chatInput.value = '';
+
+            // 2. Show Loading State
+            const loadingMessage = appendMessage('model', '...');
+            chatSendBtn.disabled = true;
+
+            // 3. Call API
+            try {
+                const apiResponse = await callGeminiAPI(userQuery);
+                const responseText = apiResponse.text;
+                const sources = apiResponse.sources;
+
+                // 4. Update Message with Response
+                loadingMessage.innerHTML = formatMessage(responseText, sources);
+                chatHistory.push({ role: "model", parts: [{ text: responseText }] });
+                
+            } catch (error) {
+                console.error("Gemini API error:", error);
+                loadingMessage.textContent = "Error: Could not connect to the assistant. Check console.";
+            } finally {
+                chatSendBtn.disabled = false;
+                chatMessages.scrollTop = chatMessages.scrollHeight;
+            }
+        };
+        
+        function appendMessage(role, text) {
+            const messageEl = document.createElement('div');
+            messageEl.className = `flex ${role === 'user' ? 'justify-end' : 'justify-start'}`;
+
+            const bubble = document.createElement('div');
+            bubble.className = `p-3 rounded-xl max-w-[85%] text-sm shadow-md ${
+                role === 'user' ? 'bg-blue-600 text-white rounded-br-none' : 'bg-gray-200 text-gray-800 rounded-tl-none'
+            }`;
+            bubble.innerHTML = formatMessage(text);
+            
+            messageEl.appendChild(bubble);
+            chatMessages.appendChild(messageEl);
+            chatMessages.scrollTop = chatMessages.scrollHeight; // Auto-scroll
+            return bubble; // Return the bubble element for updating loading state
+        }
+        
+        function formatMessage(text, sources = []) {
+             // Basic Markdown formatting
+             let html = text.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+             
+             if (sources.length > 0) {
+                 html += '<p class="text-xs mt-2 pt-1 border-t border-gray-300 text-gray-600">Source: ';
+                 sources.forEach((source, index) => {
+                     html += `<a href="${source.uri}" target="_blank" class="underline hover:text-blue-800">${source.title || 'Link'}</a>`;
+                     if (index < sources.length - 1) html += ', ';
+                 });
+                 html += '</p>';
+             }
+             
+             // Simple loading indicator handling
+             if (text === '...') {
+                 return `<div class="w-4 h-4 border-2 border-t-2 border-gray-400 border-t-transparent rounded-full animate-spin"></div>`;
+             }
+             
+             return html;
+        }
+
+        /**
+         * Calls the Gemini API for text generation with Google Search grounding.
+         * @param {string} prompt - The user's query.
+         */
+        async function callGeminiAPI(prompt) {
+            const systemPrompt = "You are a concise, helpful, and friendly task manager assistant powered by Google Gemini. Your main goal is to help the user manage their tasks and improve productivity. Always base your task-specific answers on the provided task data (if available). If the user asks general questions, use Google Search grounding. Keep responses short and conversational.";
+            const apiKey = ""; 
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+            
+            // Get current tasks for context (parsed from the dataset property)
+            let allTasks = [];
+            try {
+                allTasks = JSON.parse(tasksDiv.dataset.tasks || '[]').map(t => ({
+                    ...t,
+                    // Re-instantiate Date objects
+                    due: t.due ? new Date(t.due) : null,
+                    createdAt: t.createdAt ? new Date(t.createdAt) : null
+                }));
+            } catch (e) {
+                console.error("Failed to parse task context for chat:", e);
+            }
+            
+            const taskContext = allTasks.map(t => {
+                const status = t.completed ? 'COMPLETED' : 'PENDING';
+                const due = t.due ? t.due.toLocaleDateString() : 'No Due Date';
+                return `- [${status}] Priority: ${t.priority}, Due: ${due}, Title: ${t.title}`;
+            }).join('\n');
+
+            let context = `The user's current task list has ${allTasks.length} tasks:\n---\n${taskContext || 'No tasks available.'}\n-\nIf the user asks for a summary, analysis, or advice based on their tasks, use this list.`;
+
+            // Prepare history for multi-turn chat (excluding the initial welcome message)
+            const fullHistory = [
+                ...chatHistory.slice(1).map(msg => ({ 
+                    role: msg.role === 'user' ? 'user' : 'model', 
+                    parts: [{ text: msg.parts[0].text }] 
+                })),
+                { role: "user", parts: [{ text: prompt }] }
+            ];
+
+            const payload = {
+                contents: fullHistory,
+                tools: [{ "google_search": {} }],
+                systemInstruction: {
+                    parts: [{ text: systemPrompt + "\n\n" + context }]
+                },
+            };
+
+            // Retry logic
+            const maxRetries = 3;
+            for (let i = 0; i < maxRetries; i++) {
+                try {
+                    const response = await fetch(apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (!response.ok) {
+                        const errorBody = await response.json();
+                        throw new Error(`HTTP error! status: ${response.status}, message: ${errorBody.error?.message || 'Unknown error'}`);
+                    }
+
+                    const result = await response.json();
+                    const candidate = result.candidates?.[0];
+
+                    if (candidate && candidate.content?.parts?.[0]?.text) {
+                        const text = candidate.content.parts[0].text;
+                        let sources = [];
+                        const groundingMetadata = candidate.groundingMetadata;
+                        if (groundingMetadata && groundingMetadata.groundingAttributions) {
+                            sources = groundingMetadata.groundingAttributions
+                                .map(attribution => ({
+                                    uri: attribution.web?.uri,
+                                    title: attribution.web?.title,
+                                }))
+                                .filter(source => source.uri && source.title);
+                        }
+                        return { text, sources };
+                    } else {
+                        return { text: "I didn't receive a clear response. Can you rephrase that?", sources: [] };
+                    }
+                } catch (error) {
+                    if (i < maxRetries - 1) {
+                        // Exponential backoff
+                        const delay = Math.pow(2, i) * 1000;
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                    } else {
+                        throw error;
+                    }
+                }
+            }
+        }
+    </script>
+</body>
+</html>
